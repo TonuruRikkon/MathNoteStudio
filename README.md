@@ -6,15 +6,18 @@
 
 ---
 
-## 📥 Tải về bản chạy ngay (Không cần cài Python)
-Vào mục **[Releases](../../releases/latest)** ở cột bên phải trang GitHub này để tải:
-- 🪟 **Windows 10/11:** Tải file **`MathNoteStudio.exe`** → Nhấp đúp để chạy ngay.
-- 🐧 **Linux:** Tải file **`MathNoteStudio-Linux`**.
+## 📥 Hướng dẫn tải & sử dụng cho Windows (Không cần cài Python)
+
+1. Bấm vào trang phát hành mới nhất: 👉 **[Tải MathNoteStudio.exe tại đây](https://github.com/TonuruRikkon/MathNoteStudio/releases/latest)**
+2. Cuộn xuống mục **Assets**, bấm vào **`MathNoteStudio.exe`** để tải về máy.
+3. Nhấp đúp vào **`MathNoteStudio.exe`** vừa tải để mở ứng dụng.
+   - *Lưu ý:* Nếu Windows hiện bảng xanh *"Windows protected your PC"* (do file tự đóng gói chưa ký chứng chỉ hãng), chỉ cần bấm **`More info`** → **`Run anyway`**.
 
 ---
 
-## 🔑 Kết nối tài khoản Google AI miễn phí (Chỉ 15 giây)
-1. Mở ứng dụng và bấm nút **`🔑 Lấy Mã 1-Click`**.
-2. Bấm **`🌐 Mở Trang Lấy Mã Google AI Miễn Phí`** (đăng nhập bằng tài khoản Gmail sẵn có trên trình duyệt).
-3. Bấm **`Create API key`** → **`Copy`**.
-4. Ứng dụng sẽ **tự động bắt mã từ Clipboard**, xác thực và lưu lại cho mọi lần mở sau!
+## 🔑 Kết nối tài khoản Google AI miễn phí (Chỉ 15 giây cho lần đầu)
+1. Mở ứng dụng và bấm nút **`🔑 Lấy Mã 1-Click`** ở góc trên bên phải.
+2. Bấm **`🌐 Mở Trang Lấy Mã Google AI Miễn Phí`** (dùng tài khoản Gmail sẵn có trên trình duyệt).
+3. Trên trang web, bấm **`Create API key`** → **`Copy`**.
+4. Ứng dụng sẽ **tự động bắt mã từ Clipboard**, xác thực và lưu lại vĩnh viễn cho mọi lần mở sau!
+5. Chọn file PDF đề bài tập và bấm **`🚀 BẮT ĐẦU TỰ ĐỘNG XỬ LÝ & XUẤT 2 FILE PDF`**.

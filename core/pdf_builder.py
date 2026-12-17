@@ -4,8 +4,10 @@ PDF Builder: Generates HTML templates with MathJax SVG and converts to vector PD
 """
 
 import os
+import re
 import sys
 import shutil
+import tempfile
 import subprocess
 import time
 from pathlib import Path
@@ -44,16 +46,97 @@ def find_browser_binary():
 
 class PDFBuilder:
     @staticmethod
-    def build_solution_html(cards_data, doc_title, subtitle=""):
+    def _sanitize_math_html(text, preserve_newlines=False):
+        """
+        Protects LaTeX formulas from HTML parser corruption:
+        - Escapes raw '<' and '>' INSIDE $...$ / $$...$$ so HTML never mistakes '$0<x<2\\pi$' for an HTML tag.
+        - Converts stray Markdown **bold** outside math blocks into <strong>bold</strong>.
+        - Converts bare newlines outside math/HTML block tags into <br> when preserve_newlines=True.
+        """
+        if not text:
+            return ""
+        s = str(text)
+
+        math_tokens = []
+        def save_math(m):
+            inner = m.group(0)
+            # Inside math delimiters, replace raw < and > with HTML entities (MathJax renders &lt; / &gt; cleanly)
+            safe_inner = inner.replace("<", " &lt; ").replace(">", " &gt; ")
+            math_tokens.append(safe_inner)
+            return f"@@MJX_TOK_{len(math_tokens) - 1}@@"
+
+        s = re.sub(r'\$\$(.*?)\$\$', save_math, s, flags=re.DOTALL)
+        s = re.sub(r'\\\[(.*?)\\\]', save_math, s, flags=re.DOTALL)
+        s = re.sub(r'\$([^\$\n]+?)\$', save_math, s)
+        s = re.sub(r'\\\((.+?)\\\)', save_math, s, flags=re.DOTALL)
+
+        # Convert accidental markdown **bold** to <strong>
+        s = re.sub(r'\*\*(.+?)\*\*', r'<strong>\1</strong>', s)
+
+        if preserve_newlines:
+            # Replace newlines not already preceded by <br> or block tags
+            s = re.sub(r'(?<!<br>)(?<!<br/>)(?<!>)\n+', '<br>\n', s)
+
+        for i, tok in enumerate(math_tokens):
+            s = s.replace(f"@@MJX_TOK_{i}@@", tok)
+        return s
+
+    @staticmethod
+    def group_cards_by_chapter(cards_data):
+        """
+        Groups cards sequentially by their 'chapter' field.
+        Returns list of tuples: [(chapter_name, [cards...]), ...]
+        """
+        groups = []
+        for c in cards_data:
+            chap = (c.get("chapter") or "").strip()
+            if not groups or groups[-1][0] != chap:
+                groups.append((chap, [c]))
+            else:
+                groups[-1][1].append(c)
+        return groups
+
+    @staticmethod
+    def _build_toc_html(cards_data):
+        chapters = []
+        for c in cards_data:
+            chap = (c.get("chapter") or "").strip()
+            if chap and (not chapters or chapters[-1] != chap):
+                chapters.append(chap)
+        if len(chapters) < 2:
+            return ""
+        items = "\n".join([f"    <li><strong>{i+1}.</strong> {ch}</li>" for i, ch in enumerate(chapters)])
+        return f"""
+<div class="toc-box">
+  <div class="toc-title">📑 Mục lục các chương trong tài liệu</div>
+  <ul class="toc-list">
+{items}
+  </ul>
+</div>
+"""
+
+    @staticmethod
+    def build_solution_html(cards_data, doc_title, subtitle="", split_chapters=True):
         mathjax_src = Path(MATHJAX_LOCAL_PATH).as_uri() if os.path.exists(MATHJAX_LOCAL_PATH) else "https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-svg.js"
         
+        toc_html = PDFBuilder._build_toc_html(cards_data) if split_chapters else ""
         cards_html = []
+        last_chapter = None
+        seen_chapters = 0
+
         for c in cards_data:
             cid = c.get("id", "")
-            title = c.get("title", "")
-            prob = c.get("problem", "")
-            sol = c.get("solution_html", "")
+            title = PDFBuilder._sanitize_math_html(c.get("title", ""), preserve_newlines=False)
+            prob = PDFBuilder._sanitize_math_html(c.get("problem", ""), preserve_newlines=True)
+            sol = PDFBuilder._sanitize_math_html(c.get("solution_html", ""), preserve_newlines=False)
             img_b64 = c.get("image", "")
+            chap = (c.get("chapter") or "").strip()
+
+            if split_chapters and chap and chap != last_chapter:
+                pb_class = " chapter-break" if seen_chapters > 0 else ""
+                cards_html.append(f'<div class="chapter-banner{pb_class}">📚 {chap}</div>')
+                last_chapter = chap
+                seen_chapters += 1
             
             img_tag = f'<div class="img-container"><img src="{img_b64}" alt="Hình minh họa Bài {cid}"></div>' if img_b64 else ""
             
@@ -204,6 +287,44 @@ window.MathJax = {{
   .sol-list {{ margin: 4px 0 6px 20px; padding: 0; }}
   .sol-list li {{ margin-bottom: 4px; }}
   strong {{ color: #0f172a; }}
+  .toc-box {{
+    background: #f8fafc;
+    border: 1px solid #cbd5e1;
+    border-left: 4px solid #1e40af;
+    border-radius: 6px;
+    padding: 10px 16px;
+    margin-bottom: 20px;
+  }}
+  .toc-title {{
+    font-weight: 800;
+    color: #1e3a8a;
+    margin-bottom: 6px;
+    font-size: 10.5pt;
+  }}
+  .toc-list {{
+    margin: 0;
+    padding-left: 14px;
+    list-style: none;
+    font-size: 10pt;
+  }}
+  .toc-list li {{ margin-bottom: 3px; }}
+  .chapter-banner {{
+    background: linear-gradient(90deg, #1e3a8a, #2563eb);
+    color: #ffffff;
+    font-size: 13pt;
+    font-weight: 800;
+    padding: 10px 16px;
+    border-radius: 7px;
+    margin: 22px 0 14px 0;
+    letter-spacing: 0.2px;
+    page-break-after: avoid;
+    break-after: avoid;
+  }}
+  .chapter-break {{
+    page-break-before: always;
+    break-before: page;
+    margin-top: 0;
+  }}
 </style>
 </head>
 <body>
@@ -212,25 +333,37 @@ window.MathJax = {{
   <h1 class="doc-title">{doc_title}</h1>
   <p class="doc-subtitle">{subtitle if subtitle else "Hướng dẫn giải chi tiết toàn bộ bài tập • Định dạng Vector LaTeX"}</p>
 </div>
+{toc_html}
 {"\n".join(cards_html)}
 </body>
 </html>"""
         return html
 
     @staticmethod
-    def build_note_html(cards_data, doc_title, line_height=27, line_style="dashed", default_lines=10, include_hints=True):
+    def build_note_html(cards_data, doc_title, line_height=27, line_style="dashed", default_lines=10, include_hints=True, split_chapters=True):
         mathjax_src = Path(MATHJAX_LOCAL_PATH).as_uri() if os.path.exists(MATHJAX_LOCAL_PATH) else "https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-svg.js"
         border_style = f"1.2px {line_style} #cbd5e1"
 
+        toc_html = PDFBuilder._build_toc_html(cards_data) if split_chapters else ""
         cards_html = []
+        last_chapter = None
+        seen_chapters = 0
+
         for c in cards_data:
             cid = c.get("id", "")
-            title = c.get("title", "")
-            prob = c.get("problem", "")
-            concept = c.get("concept", "")
-            hint = c.get("hint", "")
+            title = PDFBuilder._sanitize_math_html(c.get("title", ""), preserve_newlines=False)
+            prob = PDFBuilder._sanitize_math_html(c.get("problem", ""), preserve_newlines=True)
+            concept = PDFBuilder._sanitize_math_html(c.get("concept", ""), preserve_newlines=False)
+            hint = PDFBuilder._sanitize_math_html(c.get("hint", ""), preserve_newlines=False)
             n_lines = c.get("num_lines", default_lines)
             img_b64 = c.get("image", "")
+            chap = (c.get("chapter") or "").strip()
+
+            if split_chapters and chap and chap != last_chapter:
+                pb_class = " chapter-break" if seen_chapters > 0 else ""
+                cards_html.append(f'<div class="chapter-banner{pb_class}">📚 {chap}</div>')
+                last_chapter = chap
+                seen_chapters += 1
 
             img_tag = f'<div class="img-container"><img src="{img_b64}" alt="Hình minh họa Bài {cid}"></div>' if img_b64 else ""
             lines_divs = '\n'.join([f'    <div class="dotted-line" style="height: {line_height}px; border-bottom: {border_style};"></div>'] * n_lines)
@@ -412,6 +545,43 @@ window.MathJax = {{
     border-radius: 4px;
     border: 1px solid #e2e8f0;
   }}
+  .toc-box {{
+    background: #f8fafc;
+    border: 1px solid #cbd5e1;
+    border-left: 4px solid #2563eb;
+    border-radius: 6px;
+    padding: 10px 14px;
+    margin-bottom: 16px;
+  }}
+  .toc-title {{
+    font-weight: 800;
+    color: #1e3a8a;
+    margin-bottom: 5px;
+    font-size: 10.5pt;
+  }}
+  .toc-list {{
+    margin: 0;
+    padding-left: 12px;
+    list-style: none;
+    font-size: 10pt;
+  }}
+  .toc-list li {{ margin-bottom: 3px; }}
+  .chapter-banner {{
+    background: linear-gradient(90deg, #1e3a8a, #2563eb);
+    color: #ffffff;
+    font-size: 12.5pt;
+    font-weight: 800;
+    padding: 9px 15px;
+    border-radius: 7px;
+    margin: 18px 0 12px 0;
+    page-break-after: avoid;
+    break-after: avoid;
+  }}
+  .chapter-break {{
+    page-break-before: always;
+    break-before: page;
+    margin-top: 0;
+  }}
 </style>
 </head>
 <body>
@@ -428,6 +598,7 @@ window.MathJax = {{
     </div>
   </div>
 </div>
+{toc_html}
 {"\n".join(cards_html)}
 </body>
 </html>"""
@@ -438,19 +609,24 @@ window.MathJax = {{
         """Compiles HTML to PDF via Chrome / Edge Headless (Cross-platform: Linux, Windows, macOS)."""
         browser_bin = find_browser_binary()
         html_uri = Path(os.path.abspath(html_path)).as_uri()
-        cmd = [
-            browser_bin,
-            "--headless",
-            "--disable-gpu",
-            "--no-sandbox",
-            "--allow-file-access-from-files",
-            "--no-pdf-header-footer",
-            "--run-all-compositor-stages-before-draw",
-            "--virtual-time-budget=35000",
-            f"--print-to-pdf={os.path.abspath(pdf_path)}",
-            html_uri
-        ]
-        res = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+        with tempfile.TemporaryDirectory(prefix="mathnote_browser_") as user_data_dir:
+            cmd = [
+                browser_bin,
+                "--headless",
+                "--disable-gpu",
+                "--no-sandbox",
+                "--allow-file-access-from-files",
+                "--no-pdf-header-footer",
+                "--run-all-compositor-stages-before-draw",
+                "--virtual-time-budget=35000",
+                f"--user-data-dir={user_data_dir}",
+                f"--print-to-pdf={os.path.abspath(pdf_path)}",
+                html_uri
+            ]
+            kwargs = {"capture_output": True, "text": True, "timeout": timeout}
+            if sys.platform == "win32" and hasattr(subprocess, "CREATE_NO_WINDOW"):
+                kwargs["creationflags"] = subprocess.CREATE_NO_WINDOW
+            res = subprocess.run(cmd, **kwargs)
         if os.path.exists(pdf_path):
             return True, os.path.getsize(pdf_path)
         else:

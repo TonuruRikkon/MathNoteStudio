@@ -180,7 +180,7 @@ class WorkerThread(QtCore.QThread):
     progress_signal = QtCore.Signal(int, str)
     finished_signal = QtCore.Signal(bool, str, str, str)
 
-    def __init__(self, pdf_path, output_dir, num_lines, line_height, line_style, api_key, include_hints=True):
+    def __init__(self, pdf_path, output_dir, num_lines, line_height, line_style, api_key, include_hints=True, split_chapters=True, separate_chapter_files=False):
         super().__init__()
         self.pdf_path = pdf_path
         self.output_dir = output_dir
@@ -189,6 +189,8 @@ class WorkerThread(QtCore.QThread):
         self.line_style = line_style
         self.api_key = api_key.strip()
         self.include_hints = include_hints
+        self.split_chapters = split_chapters
+        self.separate_chapter_files = separate_chapter_files
 
     def run(self):
         try:
@@ -266,13 +268,16 @@ class WorkerThread(QtCore.QThread):
 
                 os.makedirs(self.output_dir, exist_ok=True)
                 doc_title = base_name.replace("_", " ").replace("-", " ").title()
-                sol_html = PDFBuilder.build_solution_html(cards_data, doc_title)
+                sol_html = PDFBuilder.build_solution_html(
+                    cards_data, doc_title, split_chapters=self.split_chapters
+                )
                 note_html = PDFBuilder.build_note_html(
                     cards_data, doc_title,
                     line_height=self.line_height,
                     line_style=self.line_style,
                     default_lines=self.num_lines,
-                    include_hints=self.include_hints
+                    include_hints=self.include_hints,
+                    split_chapters=self.split_chapters
                 )
 
                 sol_html_file = os.path.join(self.output_dir, f"{base_name}_Dap_An_Chi_Tiet.html")
@@ -285,15 +290,49 @@ class WorkerThread(QtCore.QThread):
                 with open(note_html_file, "w", encoding="utf-8") as f:
                     f.write(note_html)
 
-                self.progress_signal.emit(84, "Đang render file Đáp án chi tiết PDF qua Chrome Headless...")
+                self.progress_signal.emit(80, "Đang render file Đáp án chi tiết PDF qua Chrome Headless...")
                 ok1, err1 = PDFBuilder.render_pdf_from_html(sol_html_file, sol_pdf_file)
                 if not ok1:
                     raise RuntimeError(f"Không thể xuất PDF Đáp án: {err1}")
 
-                self.progress_signal.emit(94, "Đang render file Vở ghi chú bảng vẽ PDF qua Chrome Headless...")
+                self.progress_signal.emit(88, "Đang render file Vở ghi chú bảng vẽ PDF qua Chrome Headless...")
                 ok2, err2 = PDFBuilder.render_pdf_from_html(note_html_file, note_pdf_file)
                 if not ok2:
                     raise RuntimeError(f"Không thể xuất PDF Note: {err2}")
+
+                # Optional: Export separate PDF files per chapter if detected
+                if self.separate_chapter_files:
+                    groups = PDFBuilder.group_cards_by_chapter(cards_data)
+                    named_groups = [(ch, items) for ch, items in groups if ch]
+                    if len(named_groups) >= 2:
+                        chap_dir = os.path.join(self.output_dir, f"{base_name}_Theo_Chuong")
+                        os.makedirs(chap_dir, exist_ok=True)
+                        for idx_c, (ch_name, ch_cards) in enumerate(named_groups, start=1):
+                            self.progress_signal.emit(
+                                88 + int(10 * idx_c / len(named_groups)),
+                                f"Đang xuất file PDF riêng cho chương {idx_c}/{len(named_groups)}: {ch_name}..."
+                            )
+                            safe_ch = re.sub(r'[^\w\-]+', '_', ch_name)[:45].strip('_') or f"Chuong_{idx_c}"
+                            ch_prefix = f"{idx_c:02d}_{safe_ch}"
+                            ch_sol_html = os.path.join(chap_dir, f"{ch_prefix}_Dap_An.html")
+                            ch_note_html = os.path.join(chap_dir, f"{ch_prefix}_Note.html")
+                            ch_sol_pdf = os.path.join(chap_dir, f"{ch_prefix}_Dap_An.pdf")
+                            ch_note_pdf = os.path.join(chap_dir, f"{ch_prefix}_Note.pdf")
+
+                            with open(ch_sol_html, "w", encoding="utf-8") as f:
+                                f.write(PDFBuilder.build_solution_html(ch_cards, f"{doc_title} - {ch_name}", split_chapters=False))
+                            with open(ch_note_html, "w", encoding="utf-8") as f:
+                                f.write(PDFBuilder.build_note_html(
+                                    ch_cards, f"{doc_title} - {ch_name}",
+                                    line_height=self.line_height,
+                                    line_style=self.line_style,
+                                    default_lines=self.num_lines,
+                                    include_hints=self.include_hints,
+                                    split_chapters=False
+                                ))
+                            PDFBuilder.render_pdf_from_html(ch_sol_html, ch_sol_pdf)
+                            PDFBuilder.render_pdf_from_html(ch_note_html, ch_note_pdf)
+                        self.progress_signal.emit(99, f"Đã xuất riêng {len(named_groups)} chương vào thư mục: {chap_dir}")
 
                 self.progress_signal.emit(100, "Hoàn tất toàn bộ quy trình!")
                 self.finished_signal.emit(True, "Thành công!", sol_pdf_file, note_pdf_file)
@@ -325,6 +364,7 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def init_ui(self):
         central = QtWidgets.QWidget()
+        central.setObjectName("CentralWidget")
         self.setCentralWidget(central)
         main_layout = QtWidgets.QVBoxLayout(central)
         main_layout.setSpacing(12)
@@ -485,6 +525,23 @@ class MainWindow(QtWidgets.QMainWindow):
         self.chk_include_hints.setChecked(self.config.get("include_hints", True))
         self.chk_include_hints.setCursor(QtCore.Qt.PointingHandCursor)
         settings_layout.addWidget(self.chk_include_hints, 2, 1, 1, 3)
+
+        # Chapter splitting options
+        settings_layout.addWidget(QtWidgets.QLabel("Chia chương (nếu có):"), 3, 0)
+        chap_opts = QtWidgets.QHBoxLayout()
+        self.chk_split_chapters = QtWidgets.QCheckBox("Tự động chia mục & ngắt trang theo chương")
+        self.chk_split_chapters.setChecked(self.config.get("split_chapters", True))
+        self.chk_split_chapters.setCursor(QtCore.Qt.PointingHandCursor)
+
+        self.chk_separate_chapters = QtWidgets.QCheckBox("Xuất tách riêng file PDF cho từng chương")
+        self.chk_separate_chapters.setChecked(self.config.get("separate_chapter_files", False))
+        self.chk_separate_chapters.setCursor(QtCore.Qt.PointingHandCursor)
+
+        chap_opts.addWidget(self.chk_split_chapters)
+        chap_opts.addSpacing(18)
+        chap_opts.addWidget(self.chk_separate_chapters)
+        chap_opts.addStretch()
+        settings_layout.addLayout(chap_opts, 3, 1, 1, 3)
 
         main_layout.addWidget(settings_group)
 
@@ -729,6 +786,8 @@ class MainWindow(QtWidgets.QMainWindow):
         self.config["num_lines"] = self.spin_lines.value()
         self.config["api_key"] = self.input_key.text().strip()
         self.config["include_hints"] = self.chk_include_hints.isChecked()
+        self.config["split_chapters"] = self.chk_split_chapters.isChecked()
+        self.config["separate_chapter_files"] = self.chk_separate_chapters.isChecked()
         self.config["output_dir"] = output_dir
         self.config["last_pdf"] = self.selected_pdf
         save_config(self.config)
@@ -748,7 +807,9 @@ class MainWindow(QtWidgets.QMainWindow):
             line_height=line_height,
             line_style=line_style,
             api_key=self.input_key.text(),
-            include_hints=self.chk_include_hints.isChecked()
+            include_hints=self.chk_include_hints.isChecked(),
+            split_chapters=self.chk_split_chapters.isChecked(),
+            separate_chapter_files=self.chk_separate_chapters.isChecked()
         )
         self.worker.progress_signal.connect(self.on_progress)
         self.worker.finished_signal.connect(self.on_finished)
@@ -791,9 +852,20 @@ class MainWindow(QtWidgets.QMainWindow):
             QtGui.QDesktopServices.openUrl(QtCore.QUrl.fromLocalFile(os.path.abspath(folder)))
 
     def apply_styles(self):
-        self.setStyleSheet("""
-            QMainWindow {
+        app = QtWidgets.QApplication.instance()
+        target = app if app is not None else self
+        target.setStyleSheet("""
+            QMainWindow, QDialog, QMessageBox {
                 background-color: #f8fafc;
+                color: #0f172a;
+            }
+            QWidget#CentralWidget {
+                background-color: #f8fafc;
+                color: #0f172a;
+            }
+            QLabel {
+                background-color: transparent;
+                color: #1e293b;
             }
             #AppTitle {
                 font-size: 19pt;
@@ -815,27 +887,31 @@ class MainWindow(QtWidgets.QMainWindow):
             }
             #DropIcon {
                 font-size: 28pt;
+                background-color: transparent;
             }
             #DropLabel {
                 font-size: 10pt;
                 color: #1e293b;
                 font-weight: 600;
+                background-color: transparent;
             }
             QGroupBox {
                 font-weight: 700;
                 color: #1e293b;
                 border: 1px solid #e2e8f0;
                 border-radius: 8px;
-                margin-top: 8px;
+                margin-top: 10px;
                 padding-top: 14px;
                 background-color: #ffffff;
             }
             QGroupBox::title {
                 subcontrol-origin: margin;
                 left: 12px;
-                padding: 0 4px;
+                padding: 0 6px;
+                background-color: #ffffff;
+                color: #1e3a8a;
             }
-            QLineEdit {
+            QLineEdit, QSpinBox, QComboBox {
                 border: 1px solid #cbd5e1;
                 border-radius: 6px;
                 padding: 6px 10px;
@@ -843,8 +919,32 @@ class MainWindow(QtWidgets.QMainWindow):
                 color: #0f172a;
                 font-size: 9.5pt;
             }
-            QLineEdit:focus {
+            QLineEdit:focus, QSpinBox:focus, QComboBox:focus {
                 border: 1.5px solid #2563eb;
+            }
+            QComboBox QAbstractItemView, QMenu {
+                background-color: #ffffff;
+                color: #0f172a;
+                border: 1px solid #cbd5e1;
+                selection-background-color: #dbeafe;
+                selection-color: #1e3a8a;
+            }
+            QCheckBox {
+                background-color: transparent;
+                color: #1e293b;
+                spacing: 8px;
+                font-weight: 500;
+            }
+            QCheckBox::indicator {
+                width: 17px;
+                height: 17px;
+                border-radius: 4px;
+                border: 1.5px solid #94a3b8;
+                background-color: #ffffff;
+            }
+            QCheckBox::indicator:checked {
+                background-color: #2563eb;
+                border-color: #2563eb;
             }
             QPushButton {
                 background-color: #ffffff;
@@ -857,6 +957,11 @@ class MainWindow(QtWidgets.QMainWindow):
             QPushButton:hover {
                 background-color: #f1f5f9;
                 border-color: #94a3b8;
+            }
+            QPushButton:disabled {
+                background-color: #f1f5f9;
+                color: #94a3b8;
+                border-color: #e2e8f0;
             }
             #BtnBrowsePrimary {
                 background-color: #eff6ff;
@@ -881,12 +986,15 @@ class MainWindow(QtWidgets.QMainWindow):
             }
             #BtnProcess:disabled {
                 background-color: #94a3b8;
+                color: #f8fafc;
             }
             QProgressBar {
                 border: 1px solid #cbd5e1;
                 border-radius: 6px;
                 text-align: center;
                 background-color: #e2e8f0;
+                color: #0f172a;
+                font-weight: 700;
             }
             QProgressBar::chunk {
                 background-color: #10b981;
@@ -903,8 +1011,29 @@ class MainWindow(QtWidgets.QMainWindow):
         """)
 
 
+def apply_light_fusion_theme(app):
+    """Forces a consistent, clean Fusion Light Palette so OS dark themes never cause white-on-black patches."""
+    app.setStyle("Fusion")
+    palette = QtGui.QPalette()
+    palette.setColor(QtGui.QPalette.Window, QtGui.QColor("#f8fafc"))
+    palette.setColor(QtGui.QPalette.WindowText, QtGui.QColor("#0f172a"))
+    palette.setColor(QtGui.QPalette.Base, QtGui.QColor("#ffffff"))
+    palette.setColor(QtGui.QPalette.AlternateBase, QtGui.QColor("#f1f5f9"))
+    palette.setColor(QtGui.QPalette.ToolTipBase, QtGui.QColor("#ffffff"))
+    palette.setColor(QtGui.QPalette.ToolTipText, QtGui.QColor("#0f172a"))
+    palette.setColor(QtGui.QPalette.Text, QtGui.QColor("#0f172a"))
+    palette.setColor(QtGui.QPalette.Button, QtGui.QColor("#ffffff"))
+    palette.setColor(QtGui.QPalette.ButtonText, QtGui.QColor("#1e293b"))
+    palette.setColor(QtGui.QPalette.BrightText, QtGui.QColor("#ffffff"))
+    palette.setColor(QtGui.QPalette.Highlight, QtGui.QColor("#2563eb"))
+    palette.setColor(QtGui.QPalette.HighlightedText, QtGui.QColor("#ffffff"))
+    palette.setColor(QtGui.QPalette.PlaceholderText, QtGui.QColor("#94a3b8"))
+    app.setPalette(palette)
+
+
 if __name__ == "__main__":
     app = QtWidgets.QApplication(sys.argv)
+    apply_light_fusion_theme(app)
     window = MainWindow()
     window.show()
     sys.exit(app.exec())

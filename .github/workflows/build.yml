@@ -22,7 +22,7 @@ jobs:
           pip install -r requirements.txt pyinstaller
       - name: Build MathNoteStudio.exe
         run: |
-          pyinstaller --noconfirm --windowed --onefile --name "MathNoteStudio" --add-data "assets;assets" --collect-all fitz main.py
+          pyinstaller --noconfirm --windowed --onefile --name "MathNoteStudio" --add-data "assets;assets" --collect-all fitz --collect-all pypdf --hidden-import fitz --hidden-import pypdf main.py
       - name: Upload Windows EXE Artifact
         uses: actions/upload-artifact@v4
         with:
@@ -44,7 +44,7 @@ jobs:
           pip install -r requirements.txt pyinstaller
       - name: Build MathNoteStudio Linux Binary
         run: |
-          pyinstaller --noconfirm --windowed --onefile --name "MathNoteStudio-Linux" --add-data "assets:assets" --collect-all fitz main.py
+          pyinstaller --noconfirm --windowed --onefile --name "MathNoteStudio-Linux" --add-data "assets:assets" --collect-all fitz --collect-all pypdf --hidden-import fitz --hidden-import pypdf main.py
       - name: Upload Linux Binary Artifact
         uses: actions/upload-artifact@v4
         with:
@@ -68,13 +68,18 @@ jobs:
       - name: Create or Update GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.0.0
-          name: "MathNote Studio v1.0.0 (Windows .EXE & Linux)"
+          tag_name: v1.1.0
+          name: "MathNote Studio v1.1.0 (Windows .EXE & Linux)"
           body: |
-            ### 📥 Tải về MathNote Studio (Bản chạy độc lập không cần cài Python)
-            - 🪟 **Dành cho Windows 10/11:** Tải file **`MathNoteStudio.exe`** bên dưới và nhấp đúp để mở ngay.
+            ### 📥 Tải về MathNote Studio v1.1.0 (Bản chạy độc lập không cần cài Python)
+            - 🪟 **Dành cho Windows 10/11:** Bấm tải trực tiếp file **`MathNoteStudio.exe`** ở mục **Assets** bên dưới, rồi nhấp đúp để mở ngay!
+              - *(Nếu Windows SmartScreen hiện cảnh báo "Windows protected your PC", hãy bấm **More info** → **Run anyway**).*
             - 🐧 **Dành cho Linux:** Tải file **`MathNoteStudio-Linux`** bên dưới (`chmod +x MathNoteStudio-Linux && ./MathNoteStudio-Linux`).
-            - 🔑 **Kết nối Google AI:** Khi mở ứng dụng lần đầu, bấm nút **Lấy Mã 1-Click** để kết nối tài khoản Gmail/Google AI miễn phí trong 15 giây.
+
+            ### 🔑 Cách sử dụng nhanh (15 giây cho lần đầu)
+            1. Mở ứng dụng, bấm nút **`🔑 Lấy Mã 1-Click`** ở góc trên bên phải.
+            2. Bấm **`🌐 Mở Trang Lấy Mã Google AI Miễn Phí`**, đăng nhập bằng Gmail cá nhân, bấm **Create API key** → **Copy** (app tự động bắt mã và lưu lại).
+            3. Chọn file PDF đề bài và bấm **🚀 BẮT ĐẦU TỰ ĐỘNG XỬ LÝ & XUẤT 2 FILE PDF**.
           files: |
             release_files/MathNoteStudio.exe
             release_files/MathNoteStudio-Linux
